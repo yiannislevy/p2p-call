@@ -3,6 +3,14 @@
 Every release is tagged and can be put live again from the Actions tab
 ("Deploy a version (rollback)").
 
+## v1.20.0
+
+- **New camera zoom: drag the chip.** The wheel is gone. The small zoom chip above the bar
+  shows the zoom (1×). Press it and drag sideways: it opens into a slim ruler that slides
+  under your finger (left to zoom in), with a light tick of the phone at 1×, 2×, 5× where
+  the phone can, and closes again when you let go. A tap goes back to 1×. With a keyboard,
+  the arrow keys step through 1.2×, 1.5×, 2×… Only where the camera can zoom.
+
 ## v1.19.1
 
 - **Fixed: swapping views in a 1-on-1.** Tapping your own video put it in a small box in the

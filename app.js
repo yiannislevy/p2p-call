@@ -14,7 +14,7 @@ if (window.top !== window.self) {
 
 /* ------------------------------------------------------------------ config */
 
-const VERSION = '1.19.1';
+const VERSION = '1.20.0';
 const APP_ID = 'plain-call/v1/k3q9w';      // changing this disconnects everyone from everyone
 const RELAYS = [                            // must match connect-src in index.html
   'wss://relay.primal.net',
@@ -2007,15 +2007,16 @@ function unswap() {
 
 $('self').addEventListener('click', swapView);
 
-/* Camera zoom, like FaceTime and the iPhone camera: a button above the bar shows the zoom
-   (1×); tapping it opens a wheel to turn with one finger, with the usual stops (1×, 2×, 5×…)
-   to tap. It zooms the camera itself, so the others see it too. Only where the camera can
-   zoom (phones; most laptop cameras can't), always within the range the camera reports. */
-const ZOOM_DEG = 22;          // degrees of wheel per doubling of the zoom
-const ZOOM_R = 420;           // radius of the wheel, in its own units
-const zoomState = { min: 1, max: 1, step: 0.1, value: 1, track: null, pending: 0, hideAt: 0 };
-const zoomAngle = z => ZOOM_DEG * Math.log2(z / zoomState.min);
-const zoomFromAngle = a => zoomState.min * Math.pow(2, a / ZOOM_DEG);
+/* Camera zoom: the small chip above the bar shows it (1×). Press the chip and drag sideways:
+   it opens into a slim ruler that slides under your finger, and closes again when you let go.
+   A tap goes back to 1×. It zooms the camera itself, so the others see it too. Only where the
+   camera can zoom (phones; most laptop cameras can't), always within the range it reports. */
+const ZOOM_PX = 80;           // finger travel per doubling of the zoom
+const ZOOM_STOPS = [0.5, 1, 2, 3, 5, 10, 15, 20];
+const KEY_LADDER = [0.5, 0.6, 0.8, 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 15, 20];   // arrow-key steps
+const zoomState = { min: 1, max: 1, step: 0.1, value: 1, track: null, pending: 0 };
+const zoomPos = z => ZOOM_PX * Math.log2(z / zoomState.min);         // where a zoom sits on the ruler
+const zoomAt = x => zoomState.min * Math.pow(2, x / ZOOM_PX);
 const fmtZoom = z => (Math.abs(z - Math.round(z)) < 0.05 ? String(Math.round(z)) : z.toFixed(1)) + '×';
 
 function refreshZoom() {
@@ -2025,55 +2026,46 @@ function refreshZoom() {
   const z = caps && caps.zoom;
   const ok = !!(inCall && camOn && t && t.readyState === 'live' && z && z.max > z.min);
   $('zoomCtl').hidden = !ok;
-  if (!ok) { $('zoomDial').hidden = true; return; }
+  if (!ok) { $('zoomCtl').classList.remove('open'); return; }
   if (zoomState.track === t) return;
   zoomState.track = t;
   zoomState.min = z.min; zoomState.max = z.max; zoomState.step = z.step || 0.1;
   let now = z.min;
   try { now = t.getSettings().zoom || z.min; } catch {}
   zoomState.value = Math.min(z.max, Math.max(z.min, now));
-  drawZoomArc();
+  const btn = $('zoomBtn');
+  btn.setAttribute('aria-valuemin', String(z.min));
+  btn.setAttribute('aria-valuemax', String(z.max));
+  drawZoomTicks();
   showZoom();
 }
-function drawZoomArc() {
-  const svg = $('zoomArc');
-  const ns = 'http://www.w3.org/2000/svg';
-  const g = document.createElementNS(ns, 'g');
-  g.id = 'zoomTicks';
-  const at = (a, r) => [r * Math.sin(a * Math.PI / 180), ZOOM_R - r * Math.cos(a * Math.PI / 180)];
-  const end = zoomAngle(zoomState.max);
-  for (let a = 0; a <= end + 0.01; a += ZOOM_DEG / 8) {
-    const [x1, y1] = at(a, ZOOM_R), [x2, y2] = at(a, ZOOM_R - 7);
-    const l = document.createElementNS(ns, 'line');
-    l.setAttribute('x1', x1); l.setAttribute('y1', y1); l.setAttribute('x2', x2); l.setAttribute('y2', y2);
-    g.append(l);
-  }
-  for (const stop of [0.5, 1, 2, 3, 5, 10, 15, 20]) {
-    if (stop < zoomState.min - 1e-6 || stop > zoomState.max + 1e-6) continue;
-    const a = zoomAngle(stop);
-    const [x1, y1] = at(a, ZOOM_R), [x2, y2] = at(a, ZOOM_R - 12);
-    const l = document.createElementNS(ns, 'line');
-    l.setAttribute('class', 'big');
-    l.setAttribute('x1', x1); l.setAttribute('y1', y1); l.setAttribute('x2', x2); l.setAttribute('y2', y2);
-    const [tx, ty] = at(a, ZOOM_R - 28);
-    const tl = document.createElementNS(ns, 'text');
-    tl.setAttribute('x', tx); tl.setAttribute('y', ty + 4);
-    tl.setAttribute('transform', `rotate(${a} ${tx} ${ty})`);
-    tl.textContent = fmtZoom(stop);
-    tl.addEventListener('click', e => { e.stopPropagation(); setZoom(stop); });
-    g.append(l, tl);
-  }
-  svg.replaceChildren(g);
+// The ruler: a tick every quarter doubling, longer ones at the usual stops.
+function drawZoomTicks() {
+  const ticks = [];
+  const end = zoomPos(zoomState.max);
+  for (let x = 0; x <= end + 0.01; x += ZOOM_PX / 4) ticks.push([x, false]);
+  for (const s of ZOOM_STOPS) if (s >= zoomState.min - 1e-6 && s <= zoomState.max + 1e-6) ticks.push([zoomPos(s), true]);
+  $('zoomTicks').replaceChildren(...ticks.map(([x, big]) => {
+    const i = el('i', big ? 'big' : '');
+    i.style.left = x.toFixed(1) + 'px';
+    return i;
+  }));
 }
 function showZoom() {
-  $('zoomBtn').textContent = fmtZoom(zoomState.value);
-  const g = $('zoomTicks');
-  if (g) g.setAttribute('transform', `rotate(${-zoomAngle(zoomState.value)} 0 ${ZOOM_R})`);
+  const btn = $('zoomBtn');
+  btn.textContent = fmtZoom(zoomState.value);
+  btn.setAttribute('aria-valuenow', zoomState.value.toFixed(1));
+  btn.setAttribute('aria-valuetext', fmtZoom(zoomState.value));
+  $('zoomTicks').style.transform = `translateX(${(-zoomPos(zoomState.value)).toFixed(1)}px)`;
 }
 function setZoom(z) {
+  const before = zoomState.value;
   zoomState.value = Math.min(zoomState.max, Math.max(zoomState.min, Math.round(z / zoomState.step) * zoomState.step));
+  // A light tick of the phone when passing 1×, 2×, 5×… (where the phone can).
+  if (ZOOM_STOPS.some(s => (before - s) * (zoomState.value - s) < 0 || (zoomState.value === s && before !== s))) {
+    try { navigator.vibrate && navigator.vibrate(6); } catch {}
+  }
   showZoom();
-  keepZoomOpen();
   if (zoomState.pending) return;
   zoomState.pending = setTimeout(() => {
     zoomState.pending = 0;
@@ -2083,31 +2075,43 @@ function setZoom(z) {
     if (t && t.readyState === 'live') t.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
   }, 80);
 }
-function keepZoomOpen() { zoomState.hideAt = Date.now() + 3500; }
-setInterval(() => { if (!$('zoomDial').hidden && Date.now() > zoomState.hideAt) $('zoomDial').hidden = true; }, 500);
-$('zoomBtn').addEventListener('click', () => {
-  const d = $('zoomDial');
-  d.hidden = !d.hidden;
-  if (!d.hidden) { keepZoomOpen(); showZoom(); }
-});
+const zoomHome = () => Math.min(zoomState.max, Math.max(zoomState.min, 1));
 {
-  // Turning the wheel: the ticks follow the finger.
-  let drag = null;
-  const dial = $('zoomDial');
-  dial.addEventListener('pointerdown', e => {
-    if (e.target.tagName === 'text') return;
-    drag = { x: e.clientX, a: zoomAngle(zoomState.value), scale: 340 / dial.clientWidth };
-    try { dial.setPointerCapture(e.pointerId); } catch {}
-    keepZoomOpen();
+  // Press and drag the chip: the ruler slides with the finger (drag left to zoom in).
+  const btn = $('zoomBtn'), ctl = $('zoomCtl');
+  let drag = null, closeTimer = 0;
+  btn.addEventListener('pointerdown', e => {
+    drag = { x: e.clientX, from: zoomPos(zoomState.value), moved: false };
+    try { btn.setPointerCapture(e.pointerId); } catch {}
+    clearTimeout(closeTimer);
+    ctl.classList.add('open');
   });
-  dial.addEventListener('pointermove', e => {
+  btn.addEventListener('pointermove', e => {
     if (!drag) return;
-    const dx = (e.clientX - drag.x) * drag.scale;            // in the wheel's own units
-    setZoom(zoomFromAngle(drag.a - dx * 180 / (Math.PI * ZOOM_R)));
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 4) drag.moved = true;
+    if (drag.moved) setZoom(zoomAt(drag.from - dx));
   });
-  const stop = () => { drag = null; };
-  dial.addEventListener('pointerup', stop);
-  dial.addEventListener('pointercancel', stop);
+  const end = () => {
+    if (!drag) return;
+    if (!drag.moved) setZoom(zoomHome());         // a tap: back to 1×
+    drag = null;
+    closeTimer = setTimeout(() => ctl.classList.remove('open'), 700);
+  };
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointercancel', end);
+  btn.addEventListener('click', e => { if (e.detail === 0) setZoom(zoomHome()); });   // keyboard Enter or Space
+  btn.addEventListener('keydown', e => {
+    const k = e.key, v = zoomState.value;
+    const up = KEY_LADDER.find(z => z > v + 1e-6), down = [...KEY_LADDER].reverse().find(z => z < v - 1e-6);
+    const to = k === 'ArrowRight' || k === 'ArrowUp' ? (up == null ? zoomState.max : up)
+      : k === 'ArrowLeft' || k === 'ArrowDown' ? (down == null ? zoomState.min : down)
+      : k === 'Home' ? zoomState.min : k === 'End' ? zoomState.max : null;
+    if (to == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setZoom(to);
+  });
 }
 
 /* floating video (picture-in-picture): the person talking, in a small window that stays over
@@ -2219,7 +2223,7 @@ function endFloat() {
   floatVideo.srcObject = null;
   floatTarget = null;
   $('zoomCtl').hidden = true;
-  $('zoomDial').hidden = true;
+  $('zoomCtl').classList.remove('open');
   zoomState.track = null;
   $('cFloat').hidden = true;
   $('cFloat').classList.remove('active');
