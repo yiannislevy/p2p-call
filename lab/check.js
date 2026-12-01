@@ -67,6 +67,7 @@ const VERDICT = {
   'same port for everyone': ['Good: your network keeps one address for everyone, so direct calls work with almost anyone.', true],
   'changes, in order': ['Your network gives each destination a new port, but in order. Calls with another network like this fail today; this is the case port guessing could fix.', null],
   'changes, at random': ['Your network gives each destination a random port. Calls work with people on normal wifi, but not with another network like this.', false],
+  'changes address': ['Each helper sees a different internet address. That is usually iCloud Private Relay or a VPN. Calls work on the same wifi and with people on normal networks, but often not with someone on another strict network. On iPhone, open the page menu in Safari and choose Show IP Address, or turn off Private Relay, then test again.', false],
   blocked: ['Your network blocks this kind of connection. Calls only work from another network (mobile data or other wifi).', false]
 };
 
@@ -77,15 +78,17 @@ $('net').addEventListener('click', async () => {
     const t0 = Date.now();
     const rounds = [];
     let preserves = false, ipv6 = false;
+    const addrs = new Set();
     for (let i = 0; i < 3; i++) {
       const cands = await askHelpers();
       const mapped = cands.filter(c => c.type === 'srflx' && c.proto === 'udp' && !c.addr.includes(':'));
       rounds.push(mapped.map(c => c.port));
+      for (const c of mapped) addrs.add(c.addr);
       if (mapped.some(c => c.base && c.port === c.base)) preserves = true;
       if (cands.some(c => c.addr.includes(':') && !/^(fe80|fc|fd)/i.test(c.addr) && !c.addr.endsWith('.local'))) ipv6 = true;
     }
-    const j = judge(rounds);
-    const run = { on: results.on || 'not said', ...j, ports: rounds.map(r => r.join(' ')), keepsPhonePort: preserves, ipv6, seconds: Math.round((Date.now() - t0) / 1000) };
+    const j = addrs.size > 1 ? { verdict: 'changes address' } : judge(rounds);
+    const run = { on: results.on || 'not said', ...j, addresses: addrs.size, ports: rounds.map(r => r.join(' ')), keepsPhonePort: preserves, ipv6, seconds: Math.round((Date.now() - t0) / 1000) };
     (results.network = results.network || []).push(run);
     const [text, ok] = VERDICT[j.verdict];
     say('netResult', text + (ipv6 ? ' It also has IPv6, which helps.' : ' No IPv6.'), ok);

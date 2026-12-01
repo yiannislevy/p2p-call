@@ -14,7 +14,7 @@ if (window.top !== window.self) {
 
 /* ------------------------------------------------------------------ config */
 
-const VERSION = '1.20.0';
+const VERSION = '1.20.1';
 const APP_ID = 'plain-call/v1/k3q9w';      // changing this disconnects everyone from everyone
 const RELAYS = [                            // must match connect-src in index.html
   'wss://relay.primal.net',
@@ -401,7 +401,7 @@ async function diagnostics() {
     `When: ${new Date().toString()}`,
     `Running in: ${inAppBrowser() ? 'an app\'s built-in browser' : STANDALONE ? 'the home screen app' : 'the browser'} · screen ${screen.width}x${screen.height} @${devicePixelRatio} · language ${navigator.language}`,
     `Network: ${NET_LABEL[netType] ? netType : 'unknown'}${netV6 ? ', IPv6' : ', no IPv6'}${conn ? ` · type ${conn.type || '?'}, effective ${conn.effectiveType || '?'}, ~${conn.downlink || '?'} Mbps, rtt ${conn.rtt || '?'} ms${conn.saveData ? ', save-data' : ''}` : ''} · data saver ${saverOn() ? 'on' : 'off'} (${data.saver})`,
-    `Public address: ${netAddrs.join(', ') || 'unknown'}`,
+    `Public address: ${netAddrs.join(', ') || 'unknown'}${netManyAddrs ? ' (a different one per server: iCloud Private Relay, a VPN or a strict network)' : ''}`,
     `Call: ${inCall ? 'in a call' : current} · people ${people.size} · rejoins ${rejoins} · since start ${Math.round((Date.now() - logStart) / 1000)} s`
   ];
   const v = local && local.getVideoTracks()[0], a = local && local.getAudioTracks()[0];
@@ -2395,7 +2395,7 @@ const NET_LABEL = {
   strict: 'Strict: calls work with people on normal home networks, but can fail with another strict network (some mobile data, offices).',
   blocked: 'Blocked: direct calls only work with people on this same network. For anyone else, switch to mobile data or another wifi.'
 };
-let netType = '', netChecked = 0, netCheck = null, netV6 = false, netAddrs = [];
+let netType = '', netChecked = 0, netCheck = null, netV6 = false, netAddrs = [], netManyAddrs = false;
 
 function checkNetwork(force) {
   if (netCheck) return netCheck;
@@ -2403,6 +2403,7 @@ function checkNetwork(force) {
   netCheck = probe().then(t => { netType = t; netChecked = Date.now(); netCheck = null; return t; });
   return netCheck;
 }
+if (TEST_HOOKS) window.__netCheck = () => { netCheck = null; return checkNetwork(true); };
 
 async function probe() {
   let pc;
@@ -2431,9 +2432,13 @@ async function probe() {
     for (const c of mapped) {
       const addr = c.address || c.candidate.split(' ')[4];
       const port = c.port || c.candidate.split(' ')[5];
+      if (addr.includes(':')) continue;                       // IPv6 has no shared addresses to judge
       (ports[addr] = ports[addr] || new Set()).add(String(port));
     }
-    return Object.values(ports).some(p => p.size > 1) ? 'strict' : 'open';
+    // Each helper seeing another port, or another address altogether (iCloud Private Relay and
+    // many VPNs give one per destination), means others can't reach us at the address we found.
+    netManyAddrs = Object.keys(ports).length > 1;
+    return netManyAddrs || Object.values(ports).some(p => p.size > 1) ? 'strict' : 'open';
   } catch {
     return '';
   } finally {

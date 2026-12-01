@@ -3,6 +3,13 @@
 Every release is tagged and can be put live again from the Actions tab
 ("Deploy a version (rollback)").
 
+## v1.20.1
+
+- **Fixed: the network check missed iCloud Private Relay and similar.** When each public
+  helper sees a different internet address (iCloud Private Relay and many VPNs do this), the
+  network was reported as open. It is now reported as strict, and Copy diagnostics says so
+  next to the public addresses. The check page explains it, with what to change on iPhone.
+
 ## v1.20.0
 
 - **New camera zoom: drag the chip.** The wheel is gone. The small zoom chip above the bar

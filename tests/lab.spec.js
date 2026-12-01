@@ -42,7 +42,8 @@ test('the check page runs its checks and reports them, and the old address still
   await a.context.close();
 });
 
-// Stand-in for a network: the public helpers report these ports, in this order, per round.
+// Stand-in for a network: the public helpers report these ports, in this order, per round
+// (a port given as 'address:port' comes from that address instead).
 const fakeNetwork = rounds => {
   let round = 0;
   window.RTCPeerConnection = class {
@@ -51,9 +52,12 @@ const fakeNetwork = rounds => {
     async setLocalDescription() {
       const ports = rounds[round++] || [];
       setTimeout(() => {
-        ports.forEach((port, i) => this.onicecandidate && this.onicecandidate({ candidate: {
-          candidate: `candidate:${i} 1 udp 1 203.0.113.7 ${port} typ srflx raddr 0.0.0.0 rport 50000`,
-          type: 'srflx', address: '203.0.113.7', port, relatedPort: 50000, protocol: 'udp' } }));
+        ports.forEach((p, i) => {
+          const [address, port] = String(p).includes(':') ? String(p).split(':') : ['203.0.113.7', p];
+          this.onicecandidate && this.onicecandidate({ candidate: {
+            candidate: `candidate:${i} 1 udp 1 ${address} ${port} typ srflx raddr 0.0.0.0 rport 50000`,
+            type: 'srflx', address, port: Number(port), relatedPort: 50000, protocol: 'udp' } });
+        });
         this.onicecandidate && this.onicecandidate({ candidate: null });
       }, 10);
     }
@@ -65,7 +69,8 @@ for (const [name, rounds, verdict] of [
   ['one port for everyone', [[40001], [40002], [40003]], 'same port for everyone'],
   ['new ports in order', [[40001, 40002, 40003, 40004, 40005, 40006], [40007, 40008, 40009, 40010, 40011, 40012], [40013, 40014, 40015, 40016, 40017, 40018]], 'changes, in order'],
   ['random ports', [[40001, 52847, 19432, 61203, 8847, 33000], [12000, 41000, 27000, 9000, 60000, 1500], [30000, 2000, 45000, 15000, 50000, 22000]], 'changes, at random'],
-  ['nothing at all', [[], [], []], 'blocked']
+  ['nothing at all', [[], [], []], 'blocked'],
+  ['a different address per helper (Private Relay, VPN)', [['104.28.88.126:14191', '104.28.88.125:56568'], ['104.28.88.126:14200', '104.28.88.125:56570'], ['104.28.88.126:14210', '104.28.88.125:56580']], 'changes address']
 ]) {
   test(`the network check tells ${name}`, async ({ browser }) => {
     const a = await person(browser);
@@ -79,3 +84,12 @@ for (const [name, rounds, verdict] of [
     await a.context.close();
   });
 }
+
+test('the app calls a network with a different address per helper strict', async ({ browser }) => {
+  const a = await person(browser);
+  await a.page.addInitScript(fakeNetwork, [['104.28.88.126:14191', '104.28.88.125:56568'], ['104.28.88.126:14191', '104.28.88.125:56568']]);
+  await a.page.goto('/current/');
+  const t = await a.page.evaluate(async () => { const r = await window.__netCheck(); return r; });
+  expect(t).toBe('strict');
+  await a.context.close();
+});
