@@ -3,6 +3,16 @@
 Every release is tagged and can be put live again from the Actions tab
 ("Deploy a version (rollback)").
 
+## v1.20.2
+
+- **Fixed: no picture on an iPhone receiving H.265.** Video from Chrome on a Mac arrived on
+  an iPhone (decoded, 1080p) but never showed. When a picture stays black even after it is
+  redrawn and it arrives as H.265, that device now switches to H.264, reconnects in a moment,
+  and remembers it for future calls. Copy diagnostics notes it ("H.265 off on this device").
+- **A quiet hint for iCloud Private Relay and VPNs.** When this device seems to go through
+  one, the reason given when someone can't connect, and the network line in Call details,
+  say so and how to turn it off for the site (on iPhone: page menu, Show IP Address).
+
 ## v1.20.1
 
 - **Fixed: the network check missed iCloud Private Relay and similar.** When each public

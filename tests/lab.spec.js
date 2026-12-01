@@ -91,5 +91,7 @@ test('the app calls a network with a different address per helper strict', async
   await a.page.goto('/current/');
   const t = await a.page.evaluate(async () => { const r = await window.__netCheck(); return r; });
   expect(t).toBe('strict');
+  // When a connection fails, the reason names it, with what to change (quietly, in the help text).
+  expect(await a.page.evaluate(() => window.__failureReason())).toMatch(/iCloud Private Relay or a VPN/);
   await a.context.close();
 });

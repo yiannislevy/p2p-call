@@ -14,7 +14,7 @@ if (window.top !== window.self) {
 
 /* ------------------------------------------------------------------ config */
 
-const VERSION = '1.20.1';
+const VERSION = '1.20.2';
 const APP_ID = 'plain-call/v1/k3q9w';      // changing this disconnects everyone from everyone
 const RELAYS = [                            // must match connect-src in index.html
   'wss://relay.primal.net',
@@ -407,7 +407,7 @@ async function diagnostics() {
   const v = local && local.getVideoTracks()[0], a = local && local.getAudioTracks()[0];
   let vs = {};
   try { vs = v ? v.getSettings() : {}; } catch {}
-  lines.push(`Me: mic ${a ? (micOn ? 'on' : 'muted') : 'none'} · camera ${v ? (camOn ? `on ${vs.width || '?'}x${vs.height || '?'}@${Math.round(vs.frameRate || 0)}` : 'off') : 'none'}${zoomState.track ? ` · zoom ${fmtZoom(zoomState.value)}` : ''} · float ${canFloat() ? 'available' : 'not available'}${lastFloatError ? ` (last: ${lastFloatError})` : ''}`);
+  lines.push(`Me: mic ${a ? (micOn ? 'on' : 'muted') : 'none'} · camera ${v ? (camOn ? `on ${vs.width || '?'}x${vs.height || '?'}@${Math.round(vs.frameRate || 0)}` : 'off') : 'none'}${zoomState.track ? ` · zoom ${fmtZoom(zoomState.value)}` : ''} · float ${canFloat() ? 'available' : 'not available'}${lastFloatError ? ` (last: ${lastFloatError})` : ''}${hevcOff ? ' · H.265 off on this device' : ''}`);
   for (const p of people.values()) {
     const state = p.reconnecting ? 'reconnecting' : p.relayVia ? 'passed along' : p.peerId ? 'linked' : 'no link';
     let rx = '';
@@ -627,26 +627,47 @@ const VOICE_CODECS = (() => {
 // decodes it in hardware, so preferring it costs no battery; with anyone who lacks it, the
 // call simply uses the next format, as before. VP9 and AV1 are left alone: often software-only
 // on phones, and browsers can't be trusted yet to say when they are efficient.
+// Some devices decode H.265 but never show it (seen: an iPhone receiving H.265 from Chrome on a
+// Mac: frames arrive, the picture stays black). Such a device leaves H.265 out from then on, in
+// both directions, and remembers it.
+const HEVC_OFF_KEY = 'plaincall.nohevc';
+let hevcOff = false;
+try { hevcOff = localStorage.getItem(HEVC_OFF_KEY) === '1'; } catch {}
+const isHevc = c => /^video\/(H265|HEVC)$/i.test(c.mimeType);
+const VIDEO_ALL = (() => { try { return RTCRtpReceiver.getCapabilities('video').codecs; } catch { return null; } })();
+const VIDEO_NO_HEVC = VIDEO_ALL && VIDEO_ALL.some(isHevc) ? VIDEO_ALL.filter(c => !isHevc(c)) : null;
 const VIDEO_CODECS = (() => {
-  try {
-    const all = RTCRtpReceiver.getCapabilities('video').codecs;
-    const hevc = all.filter(c => /^video\/(H265|HEVC)$/i.test(c.mimeType));
-    if (!hevc.length) return null;
-    return [...hevc, ...all.filter(c => !hevc.includes(c))];
-  } catch { return null; }
+  if (!VIDEO_ALL) return null;
+  const hevc = VIDEO_ALL.filter(isHevc);
+  if (!hevc.length) return null;
+  return [...hevc, ...VIDEO_ALL.filter(c => !hevc.includes(c))];
 })();
+const videoPrefs = () => hevcOff ? VIDEO_NO_HEVC : VIDEO_CODECS;
 if ((VOICE_CODECS || VIDEO_CODECS) && window.RTCPeerConnection && RTCRtpTransceiver.prototype.setCodecPreferences) {
   const addTrack = RTCPeerConnection.prototype.addTrack;
   RTCPeerConnection.prototype.addTrack = function (track, ...streams) {
     const sender = addTrack.call(this, track, ...streams);
     try {
-      const prefs = track && (track.kind === 'audio' ? VOICE_CODECS : VIDEO_CODECS);
+      const prefs = track && (track.kind === 'audio' ? VOICE_CODECS : videoPrefs());
       if (sender && prefs) {
         const t = this.getTransceivers().find(x => x.sender === sender);
         if (t) t.setCodecPreferences(prefs);
       }
     } catch {}
     return sender;
+  };
+  // Without H.265, also for video we only receive (camera off): leave it out of our answer.
+  const setRemote = RTCPeerConnection.prototype.setRemoteDescription;
+  RTCPeerConnection.prototype.setRemoteDescription = async function (...args) {
+    const r = await setRemote.apply(this, args);
+    if (hevcOff && VIDEO_NO_HEVC) {
+      try {
+        for (const t of this.getTransceivers()) {
+          if (!t.stopped && t.receiver && t.receiver.track && t.receiver.track.kind === 'video') t.setCodecPreferences(VIDEO_NO_HEVC);
+        }
+      } catch {}
+    }
+    return r;
   };
 }
 /* Knocking on a port block. Some mobile carriers give each phone a new public port for every
@@ -1405,9 +1426,23 @@ function checkShown(p, decoding, now) {
   if (!watchable || !decoding || prevShown == null || shown > prevShown) { p.shownStuck = 0; return; }
   if (++p.shownStuck < SHOWN_STUCK_CHECKS || now - (p.reattachedAt || 0) < 10000) return;
   p.shownStuck = 0;
+  // Redrawn already and still nothing shown: if it arrives as H.265, this device can't show it.
+  const again = now - (p.reattachedAt || 0) < 60000;
   p.reattachedAt = now;
   log('REDRAW', who(p), '(video arriving but not shown)');
   reattach(v, p.stream);
+  if (again && !hevcOff && VIDEO_NO_HEVC && p.peerId) {
+    receivingParts(p.peerId).then(r => { if (/265|HEVC/i.test(r.codec || '')) dropHevc(p); });
+  }
+}
+function dropHevc(p) {
+  if (hevcOff) return;
+  hevcOff = true;
+  try { localStorage.setItem(HEVC_OFF_KEY, '1'); } catch {}
+  log('FORMAT', who(p), 'H.265 arrives but is not shown here: using H.264 from now on');
+  toast('Switching video format…', 3000);
+  rejoinAt = 0;
+  rejoin(true, 'video format');
 }
 
 // Our own side: a camera or microphone added to a connection that the connection library
@@ -2403,6 +2438,8 @@ function checkNetwork(force) {
   netCheck = probe().then(t => { netType = t; netChecked = Date.now(); netCheck = null; return t; });
   return netCheck;
 }
+if (TEST_HOOKS) window.__hevcOff = () => hevcOff;
+if (TEST_HOOKS) window.__failureReason = () => failureReason();
 if (TEST_HOOKS) window.__netCheck = () => { netCheck = null; return checkNetwork(true); };
 
 async function probe() {
@@ -2454,7 +2491,11 @@ function showNetWarning(t) {
 
 const failures = new Map();   // peerId -> reason
 
+// iCloud Private Relay and VPNs give a different address per server, which can stop direct calls.
+const relayHint = () => IS_IOS ? 'In Safari, open the page menu in the address bar and choose Show IP Address, then reload.'
+  : 'Turning off the VPN or private relay for this site can help.';
 function failureReason() {
+  if (netManyAddrs) return 'This device seems to go through iCloud Private Relay or a VPN, which can block direct calls. ' + relayHint();
   if (netType === 'blocked') return 'Your network blocks direct calls. Switch to mobile data or another wifi.';
   if (netType === 'strict') return 'Both networks are strict. One of you should switch to home wifi or another network.';
   if (netType === 'open') return 'Their network blocks direct calls. They should switch to mobile data or another wifi.';
@@ -2568,7 +2609,8 @@ async function renderDetails() {
   renderSaver();
   if ($('details').hidden) return;
   $('detailsNet').textContent = 'Your network: ' + (NET_LABEL[netType] || 'checking…') +
-    (netType ? (netV6 ? ' Has IPv6, which helps reach other phones on mobile data.' : ' No IPv6.') : '');
+    (netType ? (netV6 ? ' Has IPv6, which helps reach other phones on mobile data.' : ' No IPv6.') : '') +
+    (netManyAddrs ? ' Looks like iCloud Private Relay or a VPN. ' + relayHint() : '');
   const items = [];
   if (people.size) {
     const mine = await sendingParts();

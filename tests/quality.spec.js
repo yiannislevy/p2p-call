@@ -159,3 +159,33 @@ test('where the device has H.265, it is preferred for video', async ({ browser }
   expectClean(a, b);
   await a.context.close(); await b.context.close();
 });
+
+test('a device that could not show H.265 leaves it out from then on, and calls still work', async ({ browser }) => {
+  const [a, b] = await people(browser, 2);
+  await a.page.addInitScript(() => {
+    localStorage.setItem('plaincall.nohevc', '1');   // as after a call where H.265 stayed black here
+    const caps = RTCRtpReceiver.getCapabilities.bind(RTCRtpReceiver);
+    RTCRtpReceiver.getCapabilities = kind => {
+      const c = caps(kind);
+      if (kind === 'video') c.codecs = [...c.codecs, { mimeType: 'video/H265', clockRate: 90000, sdpFmtpLine: 'level-id=93;profile-id=1;tier-flag=0;tx-mode=SRST' }];
+      return c;
+    };
+    window.__videoPrefs = [];
+    const set = RTCRtpTransceiver.prototype.setCodecPreferences;
+    RTCRtpTransceiver.prototype.setCodecPreferences = function (codecs) {
+      if (codecs[0] && codecs[0].mimeType.startsWith('video/')) window.__videoPrefs.push(codecs.map(c => c.mimeType));
+      return set.call(this, codecs);
+    };
+  });
+  const link = await createRoom(a.page, 'alpha');
+  await joinFromHome(a.page, 'alpha', 'Peer C');
+  await joinFromLink(b.page, link, 'Peer B');
+  await playingVideos(a.page).toBe(1);
+  await playingVideos(b.page).toBe(1);
+  const prefs = await a.page.evaluate(() => window.__videoPrefs);
+  expect(prefs.length).toBeGreaterThan(0);
+  expect(prefs.flat().some(m => /H265/i.test(m))).toBe(false);
+  expect(await a.page.evaluate(() => window.__hevcOff())).toBe(true);
+  expectClean(a, b);
+  await a.context.close(); await b.context.close();
+});
